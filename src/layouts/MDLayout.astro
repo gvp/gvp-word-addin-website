@@ -10,7 +10,7 @@ const { frontmatter } = Astro.props;
 
 <BaseLayout title={frontmatter.title}>
   <article
-    class="prose mx-auto prose-neutral lg:prose-xl max-sm:prose-sm max-sm:px-4 dark:prose-invert"
+    class="prose mx-auto prose-neutral lg:prose-xl max-sm:prose-sm max-sm:px-4"
   >
     <h1>{frontmatter.title}</h1>
     <slot />
