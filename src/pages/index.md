@@ -20,5 +20,5 @@ Due to the fact that a free self-signed code-signing certificate is used, additi
 1. Select the “Trusted sites” zone at the top.
 1. Press the “Sites” button.
 1. Enter `https://kalpata.ru` and press the “Add” button, then “Close”, then “OK”.
-1. [Download the installer](setup.exe) and run it.
+1. [Download the installer](gvp-word-addin-setup.exe) and run it.
 1. You will be warned 2-3 times about suspicious software (due to the self-signed certificate). Agree and proceed.
