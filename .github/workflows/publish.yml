@@ -1,0 +1,119 @@
+name: Build and publish
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  pages: write
+  id-token: write
+
+env:
+  SITE_URL: https://gvp-word-addin.kalpata.ru/
+
+jobs:
+  addin:
+    name: Build and sign add-in
+    runs-on: windows-latest
+    steps:
+      - name: Check out add-in source
+        uses: actions/checkout@v4
+        with:
+          repository: gvp/gvp-word-addin
+          path: addin
+
+      - name: Add MSBuild to PATH
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Install .NET Framework 4.6.1 targeting pack
+        shell: pwsh
+        run: choco install netfx-4.6.1-devpack --no-progress -y
+
+      - name: Install VS Build Tools with Office (VSTO) workload
+        shell: pwsh
+        run: >-
+          choco install visualstudio2022buildtools --no-progress -y --package-parameters
+          "--quiet --wait --norestart --nocache --add Microsoft.VisualStudio.Workload.OfficeBuildTools --includeRecommended"
+
+      - name: Locate VSTO tools path
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Workload.OfficeBuildTools -property installationPath
+          if (-not $vs) { throw "VS Build Tools with OfficeBuildTools workload not found" }
+          $targets = Get-ChildItem "$vs\MSBuild\Microsoft\VisualStudio" -Recurse -Filter 'Microsoft.VisualStudio.Tools.Office.targets' -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $targets) { throw "Office targets not found under $vs\MSBuild\Microsoft\VisualStudio" }
+          "VSToolsPath=$(Split-Path (Split-Path $targets.FullName))" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Import code signing certificate
+        env:
+          PFX_BASE64: ${{ secrets.PFX_BASE64 }}
+          PFX_PASSWORD: ${{ secrets.PFX_PASSWORD }}
+        shell: pwsh
+        run: |
+          $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:PFX_BASE64))
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:PFX_PASSWORD -AsPlainText -Force)
+          "SigningThumbprint=$($cert.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Remove-Item $pfx
+
+      - name: Publish add-in (ClickOnce)
+        shell: pwsh
+        run: >-
+          msbuild addin\WordAddIn\GVPAddIn.csproj /restore /t:Publish /p:Configuration=Release
+          /p:VSToolsPath="${{ env.VSToolsPath }}"
+          /p:ManifestCertificateThumbprint=${{ env.SigningThumbprint }}
+          /p:PublishDir="$env:GITHUB_WORKSPACE\publish\"
+
+      - name: Upload deployment artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: clickonce
+          path: |
+            publish/*
+            publish/Application Files/**
+          if-no-files-found: error
+
+  site:
+    name: Build site and deploy to Pages
+    needs: addin
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Check out site source
+        uses: actions/checkout@v4
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - name: Build site (Astro)
+        run: |
+          npm ci
+          npm run build
+
+      - name: Download add-in deployment
+        uses: actions/download-artifact@v4
+        with:
+          name: clickonce
+          path: dist
+
+      - name: Provide named installer file
+        run: cp dist/setup.exe dist/gvp-word-addin-setup.exe
+
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
